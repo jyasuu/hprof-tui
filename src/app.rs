@@ -4,11 +4,13 @@ use anyhow::Result;
 use hprof_analyzer::{
     indexed::{
         analysis::{IndexedAnalysisState, Phase1AnalysisState},
-        parse::{parse_indexed_phase1, parse_indexed_phase2},
+        parse::parse_indexed_phase1,
+        storage::{load_structure, StorageMode, StorageOptions},
         types::HeapAnalysis,
     },
     FieldInfo, HprofLoader, ObjectReport,
 };
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 // ── Tabs ──────────────────────────────────────────────────────────────────────
@@ -135,11 +137,13 @@ pub struct InspectorState {
     pub gc_scroll: usize,
     pub focus: InspectorFocus,
     pub error: Option<String>,
-    pub hprof_bytes: Arc<Vec<u8>>,
+    /// Read-only mapping of the HPROF file. Shared instead of copied so the
+    /// inspector does not duplicate the (multi-GB) dump in RAM.
+    pub hprof_bytes: Arc<memmap2::Mmap>,
 }
 
 impl InspectorState {
-    pub fn new(hprof_bytes: Arc<Vec<u8>>) -> Self {
+    pub fn new(hprof_bytes: Arc<memmap2::Mmap>) -> Self {
         Self {
             input: String::new(),
             mode: InputMode::Normal,
@@ -201,22 +205,28 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(path: &str, phase1_only: bool) -> Result<Self> {
+    pub fn new(path: &str, phase1_only: bool, disk: bool) -> Result<Self> {
         let loader = HprofLoader::new(path.into());
-        let mmap = loader.map_file()?;
-        let hprof_bytes = Arc::new(mmap[..].to_vec());
+        let mmap = Arc::new(loader.map_file()?);
 
         let state: Arc<dyn HeapAnalysis> = if phase1_only {
             eprintln!("Phase 1 only (no dominator tree)…");
             let (p1, _) = parse_indexed_phase1(&mmap[..])?;
             Arc::new(Phase1AnalysisState::new(p1))
         } else {
-            eprintln!("Phase 1: parsing nodes…");
-            let (p1, deferred) = parse_indexed_phase1(&mmap[..])?;
-            eprintln!("Phase 2: edges + Lengauer-Tarjan dominators…");
-            let p2 = parse_indexed_phase2(&p1, deferred)?;
+            let mut options = StorageOptions::from_env()?;
+            if disk {
+                options.mode = StorageMode::Disk;
+            }
+            eprintln!("Reference storage: {}…", options.mode.name());
+            let (p1, p2, storage) =
+                load_structure(mmap.clone(), &options, &AtomicBool::new(false))?;
+            eprintln!("Structure ready (cache: {})", storage.cache_status);
             Arc::new(IndexedAnalysisState::from_phases(p1, p2)?)
         };
+
+        // Keep the mapping (not a copy) for the Inspector tab.
+        let hprof_bytes = mmap;
 
         let dom_children = state.get_children(0).unwrap_or_default();
 
@@ -399,7 +409,7 @@ impl App {
         });
 
         let bytes = Arc::clone(&self.inspector.hprof_bytes);
-        self.inspector.fields = self.state.inspect_object_bytes(&bytes, oid).unwrap_or_default();
+        self.inspector.fields = self.state.inspect_object_bytes(&bytes[..], oid).unwrap_or_default();
         self.inspector.referrers = self.state.get_referrers(oid).unwrap_or_default();
         self.inspector.gc_path = self.state.gc_root_path(oid, 200).unwrap_or_default();
 

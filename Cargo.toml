@@ -11,7 +11,7 @@ path = "src/main.rs"
 [dependencies]
 # HeapLens production engine: two-phase CSR parser, Lengauer-Tarjan dominators,
 # HeapQL query engine, waste analysis, GC-root paths, object inspection
-hprof-analyzer = { git = "https://github.com/sachinkg12/heaplens", package = "hprof-analyzer", tag = "v1.0.19" }
+hprof-analyzer = { git = "https://github.com/sachinkg12/heaplens", package = "hprof-analyzer", tag = "v1.0.37" }
 
 ratatui   = "0.29"
 crossterm = "0.28"
@@ -19,3 +19,8 @@ anyhow    = "1.0"
 serde_json = "1.0"
 clap      = { version = "4.0", features = ["derive"] }
 memmap2   = "0.9"
+
+[dev-dependencies]
+# Used by examples/to_sqlite.rs: raw HPROF parsing plus a SQLite writer.
+jvm-hprof = { git = "https://github.com/sachinkg12/heaplens", package = "jvm-hprof", tag = "v1.0.37" }
+rusqlite  = "0.32"

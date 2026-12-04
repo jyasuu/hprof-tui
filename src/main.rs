@@ -26,13 +26,18 @@ struct Cli {
     /// Skip Phase 2 (edges + dominator tree) — fast startup, no retained sizes
     #[arg(long, default_value_t = false)]
     phase1_only: bool,
+
+    /// Build/reuse a private disk-backed structural index instead of keeping
+    /// the reference graph in RAM (lower memory, more disk I/O)
+    #[arg(long, default_value_t = false)]
+    disk: bool,
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
 
     eprintln!("Loading {}…", cli.hprof_file);
-    let app = App::new(&cli.hprof_file, cli.phase1_only)?;
+    let app = App::new(&cli.hprof_file, cli.phase1_only, cli.disk)?;
     eprintln!("Analysis complete. Opening TUI…");
 
     enable_raw_mode()?;
